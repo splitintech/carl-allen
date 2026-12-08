@@ -9,6 +9,7 @@ import { BrowserPool } from './browser-pool.mjs';
 import { loginBrowser } from './login-browser.mjs';
 import {LoginView,terminateProcessGroup} from './login-view.mjs';
 import { readPrivateJson, profileSpec, assertLocalStorage, acquireRuntimeLock, ensureConsoleToken } from './runtime-files.mjs';
+import { chromeExecutable, ollamaExecutable, ollamaRequested, requiredChildren, restartExceeded } from './runtime-policy.mjs';
 
 const home = process.env.OUTREACH_HOME ?? '/data/outreach';
 mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -46,13 +47,23 @@ function command(args) { return JSON.parse(execFileSync(process.execPath, [cli, 
 function consoleToken() {
   return ensureConsoleToken(tokenFile, (role) => command(['token', 'create', process.env.OUTREACH_PRINCIPAL, '--name', 'Daytona console', '--role', role, '--days', '90']), { role: process.env.OUTREACH_CONSOLE_ROLE ?? 'admin' });
 }
-function child(name, executable, args) {
+function resolvedChromeExecutable() {
+  const marker = readPrivateJson(`${home}/chrome-executable.json`, {});
+  return chromeExecutable({
+    configured: process.env.OUTREACH_CHROME_EXECUTABLE,
+    marker: marker.executable,
+    stable: '/usr/bin/google-chrome-stable',
+    bundled: chromium.executablePath(),
+    exists: existsSync,
+  });
+}
+function child(name, executable, args, { critical = true, env = process.env } = {}) {
   const descriptor = openSync(`${home}/${name}.log`, 'a', 0o600);
   const detached=name.startsWith('chrome-');
-  const processChild = spawn(executable, args, { detached, env: process.env, stdio: ['ignore', descriptor, descriptor] });
+  const processChild = spawn(executable, args, { detached, env, stdio: ['ignore', descriptor, descriptor] });
   closeSync(descriptor);
   const previous = children.get(name);
-  const item = { process: processChild, executable, args, failures: previous?.failures ?? 0, stopped: false, detached };
+  const item = { process: processChild, executable, args, failures: previous?.failures ?? 0, stopped: false, detached, critical, env };
   children.set(name, item);
   processChild.on('error', () => { lastError = `${name} startup failed`; });
   processChild.on('close', async () => {
@@ -60,9 +71,13 @@ function child(name, executable, args) {
     ready = false; item.failures += 1;
     lastError = `${name} exited; restart ${item.failures}`;
     log(lastError);
-    if (item.failures > 5) { await shutdown(1); return; }
+    if (restartExceeded(item.failures, item.critical)) {
+      if (item.critical !== false) { await shutdown(1); return; }
+      log(`${name} gave up after repeated failures; keeping API and Chrome alive`);
+      return;
+    }
     await delay(Math.min(30_000, 1_000 * 2 ** item.failures));
-    if (!stopping && !item.stopped) child(name, executable, args);
+    if (!stopping && !item.stopped) child(name, executable, args, { critical, env });
   });
 }
 async function waitUrl(url, timeout = 30_000, headers = {}) {
@@ -92,7 +107,7 @@ const browserPool = new BrowserPool({
   alive(key) { const item = children.get(`chrome-${createHash('sha256').update(key).digest('hex').slice(0,24)}`); return Boolean(item && item.process.exitCode === null && !item.process.killed); },
   async start(key, binding) {
     const spec = profileSpec(key, binding, profileRoot); mkdirSync(spec.directory, { recursive: true, mode: 0o700 });
-    child(`chrome-${spec.key}`, chromium.executablePath(), [
+    child(`chrome-${spec.key}`, resolvedChromeExecutable(), [
       `--user-data-dir=${spec.directory}`, `--remote-debugging-port=${spec.port}`, '--remote-debugging-address=127.0.0.1',
       '--no-first-run', '--no-default-browser-check', '--disable-dev-shm-usage', '--no-sandbox', '--disable-session-crashed-bubble',
       ({ linkedin: 'https://www.linkedin.com', x: 'https://x.com', instagram: 'https://www.instagram.com', tiktok: 'https://www.tiktok.com' })[binding.kind ?? 'linkedin'] ?? 'about:blank',
@@ -156,7 +171,7 @@ const monitor = setInterval(async () => {
     const token = consoleToken();
     await waitUrl(`http://127.0.0.1:${process.env.OUTREACH_PORT ?? '8787'}/v1/me`, 3_000, { authorization: `Bearer ${token.token}` });
     for (const entry of (await browserPool.snapshot([...connectionBindings().keys()])).filter(v => v.state === 'active')) await waitUrl(`${connectionBindings().get(entry.connectionId).cdpUrl}/json/version`, 3_000);
-    ready = loginView.healthy&&[...children.values()].every(v => v.process.exitCode === null && !v.process.killed);
+    ready = loginView.healthy&&requiredChildren([...children.values()]).every(v => v.process.exitCode === null && !v.process.killed);
     lastError = null;
   } catch { ready = false; lastError = 'service readiness check failed'; }
   finally { checking = false; }
@@ -179,5 +194,21 @@ try {
   await syncBrowsers();
   child('serve', process.execPath, [cli, ...baseArgs, 'serve', '--host', '0.0.0.0', '--port', process.env.OUTREACH_PORT ?? '8787', '--public']);
   child('worker', process.execPath, [cli, ...baseArgs, 'worker', '--loop', '--interval', '15s', '--backup-dir', resolve(home, 'backups'), '--backup-every-hours', process.env.OUTREACH_BACKUP_EVERY_HOURS ?? '24']);
+  if (ollamaRequested(process.env)) {
+    const marker = readPrivateJson(`${home}/ollama-executable.json`, {});
+    const ollamaBin = ollamaExecutable({
+      configured: process.env.OUTREACH_OLLAMA_EXECUTABLE,
+      marker: marker.executable,
+      homeBin: `${home}/ollama/bin/ollama`,
+      systemBin: '/usr/local/bin/ollama',
+      exists: existsSync,
+    });
+    if (ollamaBin) {
+      const host = process.env.OLLAMA_HOST || '127.0.0.1:11434';
+      const models = process.env.OLLAMA_MODELS || `${home}/ollama/models`;
+      mkdirSync(models, { recursive: true, mode: 0o700 });
+      child('ollama', ollamaBin, ['serve'], { critical: false, env: { ...process.env, OLLAMA_HOST: host, OLLAMA_MODELS: models, HOME: home } });
+    } else log('OUTREACH_OLLAMA=1 but no local Ollama binary was found; API and Chrome continue');
+  }
   log('Outreach supervisor started; private preview credentials are held in private files.');
 } catch { lastError = 'runtime startup failed; inspect private service logs'; log(lastError); await shutdown(1); }

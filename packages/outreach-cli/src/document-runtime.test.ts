@@ -19,7 +19,8 @@ describe('automatic document runner', () => {
     expect(navigated).toBe(true); expect(browser.loaded).toHaveLength(2); expect(browser.clicked).toHaveLength(2); expect(browser.isClosed()).toBe(true);
     expect(result.results.map((entry) => entry.status)).toEqual(['completed', 'completed']);
     expect(result.results[0]).toMatchObject({ kind: 'open_url', title: 'Rendered linked page', finalUrl: 'https://example.test/final', httpStatus: 200 });
-    expect(result.results[1]).toMatchObject({ kind: 'compose_email', draft: { to: ['fixture@example.invalid'], subject: 'Draft', body: 'One\nTwo' } });
+    expect(result.results[1]).toMatchObject({ kind: 'compose_email', status: 'completed', draft: { to: ['fixture@example.invalid'], subject: 'Draft', body: 'One\nTwo' }, detail: 'Email draft prepared inside Carl Allen. Nothing was sent.' });
+    expect(JSON.stringify(result)).not.toContain('providerMessageId');
     expect(browser.loaded.join('')).not.toContain('fetch("https://never-execute.invalid")');
   });
   it('rejects source changes and altered trigger meanings before launching a browser', async () => {
