@@ -177,6 +177,23 @@ class LifecycleTest(unittest.TestCase):
         recover.assert_called_once_with(sandbox,'ws')
         self.assertEqual(state['apiToken'],'renewed'); self.assertEqual(state['apiTokenRole'],'viewer')
 
+    def test_refresh_does_not_call_ollama_unless_asked(self):
+        sandbox = Sandbox()
+        ports = []
+        original = sandbox.get_preview_link
+        def record(port):
+            ports.append(port)
+            return original(port)
+        sandbox.get_preview_link = record
+        sandbox.process.exec = lambda *a, **kw: SimpleNamespace(exit_code=0, result=json.dumps({'token': 'fresh', 'expiresAt': '2099-01-01T00:00:00Z', 'role': 'viewer'}))
+        state = manage.refresh_connection(sandbox, {'workspace': 'ws'})
+        self.assertNotIn(11434, ports)
+        self.assertNotIn('ollamaUrl', state)
+        asked = manage.refresh_connection(sandbox, {'workspace': 'ws'}, include_ollama=True)
+        self.assertIn(11434, ports)
+        self.assertEqual(asked['ollamaUrl'], 'https://11434-fixture.invalid')
+        self.assertEqual(asked['ollamaPreviewToken'], 'fixture-preview-token')
+
     def test_failed_renewal_never_copies_expired_token(self):
         sandbox=Sandbox()
         sandbox.process.exec=lambda *a,**kw:SimpleNamespace(exit_code=0,result='{"token":"expired","expiresAt":"2000-01-01"}')
