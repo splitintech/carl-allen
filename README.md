@@ -2,6 +2,27 @@
 
 # Carl-Allen
 
+**Write one campaign, tailor each channel and review the exact post before it goes out.**
+
+![Carl-Allen Publishing Studio with channel tabs, a LinkedIn caption and a preview of the attached artwork](docs/screenshots/overview.png)
+
+*Publishing Studio running the repository’s browser fixture. Accounts, uploads and delivery actions are simulated.*
+
+[Quick start](#requirements-and-quick-start) · [Delivery rules](#behavior-and-boundaries) · [Package directory](#packages) · [Papr client](apps/papr/README.md)
+
+## From a brief to a reviewed campaign
+
+A small team can prepare a launch calendar, give each channel its own caption and send reviewers the exact material that is waiting for approval. An operations team can instead work from an imported list and inspect actions, replies and opt-outs.
+
+1. Build the workspace, then run `node packages/outreach-cli/dist/bin.js --help`. Use the documented fake-provider path for a first rehearsal.
+2. Draft a calendar item. Check the target account, channel, local time, text and media in the composer. Keep unsupported posts as drafts or manual tasks.
+3. Review the proposed action before approval. After editing, check the new version and its approval state. An old decision should never stand in for a changed post.
+4. Check the action history before retrying interrupted work. A local test receipt only describes the simulated provider.
+
+The [Papr application](apps/papr/README.md) and the CLI share the same outreach concepts. For automated clients, start with inspection and preview permissions.
+
+### Architecture at a glance
+
 A private publishing and outreach workspace with HTML handoffs, a dark calendar/composer,
 Google team access, monthly plan approvals and Daytona execution.
 
