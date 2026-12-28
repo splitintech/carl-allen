@@ -29,11 +29,11 @@ export function reviewAction(action, data, refresh, edit,reviewPackage) {
   m.content.append(content); m.bottom.append(button('Close', m.close));
   if (action.state === 'awaiting_approval' && action.authorizationId) { const draft = data.drafts.find((item) => item.id === action.draftId); content.append(el('p', { class: 'field-help', text: 'This publication belongs to a complete plan. Review all accounts and posts before approving the full manifest.' })); if(action.workPackageId&&reviewPackage)m.bottom.append(button('Review HTML handoff',()=>{m.close();reviewPackage(action.workPackageId);},'primary')); if (draft && edit) m.bottom.append(button('Review complete plan', () => { m.close(); reviewDraft(draft, data, refresh, edit); }, 'primary')); }
   if (action.state === 'awaiting_approval' && !action.authorizationId && action.approvalId && (!data.roles?.length || data.roles.some((role) => ['admin', 'approver'].includes(role)))) {
-    const approve = button('Approve this exact post', () => busy(approve, async () => { await api('approval-decide', { approvalId: action.approvalId, decision: 'approved', operationHash: action.operationHash, reason: 'Reviewed in Publishing Studio' }); m.close(); await refresh(); notify('Post approved. The Daytona worker will publish at its scheduled time.'); }), 'primary');
+    const approve = button('Approve this exact post', () => busy(approve, async () => { await api('approval-decide', { approvalId: action.approvalId, decision: 'approved', operationHash: action.operationHash, reason: 'Reviewed in Carl-Allen' }); m.close(); await refresh(); notify('Post approved. The Daytona worker will publish at its scheduled time.'); }), 'primary');
     m.bottom.append(approve);
   }
   if (['planned', 'awaiting_approval', 'scheduled', 'retryable'].includes(action.state)) {
-    const cancel = button('Cancel this post', () => busy(cancel, async () => { await api('action-cancel', { actionId: action.id, reason: 'Cancelled from Publishing Studio' }); m.close(); await refresh(); notify('Post cancelled.'); }), 'danger'); m.bottom.append(cancel);
+    const cancel = button('Cancel this post', () => busy(cancel, async () => { await api('action-cancel', { actionId: action.id, reason: 'Cancelled from Carl-Allen' }); m.close(); await refresh(); notify('Post cancelled.'); }), 'danger'); m.bottom.append(cancel);
   }
 }
 

@@ -101,6 +101,11 @@ def token_expiry_ms(token: dict) -> float:
 def refresh_connection(sandbox: Any, state: dict, *, signed_seconds: int = 3600) -> dict:
     api = sandbox.get_preview_link(8787)
     live = sandbox.create_signed_preview_url(6080, expires_in_seconds=signed_seconds)
+    ollama = None
+    try:
+        ollama = sandbox.get_preview_link(11434)
+    except Exception:
+        ollama = None
     token_text = run_remote(sandbox, 'cat /data/outreach/console-token.json', timeout=10)
     token = json.loads(token_text)
     if token_expiry_ms(token) <= time.time() * 1000 + 86_400_000:
@@ -114,13 +119,21 @@ def refresh_connection(sandbox: Any, state: dict, *, signed_seconds: int = 3600)
             time.sleep(1)
         else:
             raise RuntimeError('Console credential renewal did not complete; previous local connection was preserved')
-    return {**state, 'sandboxId': sandbox.id, 'apiUrl': api.url,
+    refreshed = {**state, 'sandboxId': sandbox.id, 'apiUrl': api.url,
             'previewToken': api.token, 'apiToken': token['token'],
             'apiTokenExpiresAt': token.get('expiresAt'),
             'apiTokenRole': token.get('role'),
             'liveViewUrl': live_view_url(live.url),
             'expiresAt': int(time.time() * 1000) + signed_seconds * 1000,
             'updatedAt': int(time.time() * 1000)}
+    if ollama is not None:
+        refreshed['ollamaUrl'] = getattr(ollama, 'url', None) or (ollama.get('url') if isinstance(ollama, dict) else None)
+        refreshed['ollamaPreviewToken'] = getattr(ollama, 'token', None) or (ollama.get('token') if isinstance(ollama, dict) else None)
+        refreshed['ollamaModel'] = state.get('ollamaModel') or 'qwen2.5:1.5b'
+        # OpenAI-compatible base for Mac clients (never print tokens from CLI).
+        if refreshed.get('ollamaUrl'):
+            refreshed['openaiBaseUrl'] = refreshed['ollamaUrl'].rstrip('/') + '/v1'
+    return refreshed
 
 
 def ensure_runtime(client: Any, path: Path, *, snapshot: str | None, name: str,

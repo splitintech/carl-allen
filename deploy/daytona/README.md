@@ -101,6 +101,34 @@ the supervisor rotates one nearing expiry while preserving its role ceiling. The
 sandbox, and the worker continues without a Mac controller because auto-stop is
 disabled. Stop a runtime explicitly with Daytona when its campaigns are paused.
 
+## Colocated CPU Ollama (same sandbox)
+
+Install once on the live sandbox (weights stay under `/data/outreach/ollama`):
+
+```sh
+node deploy/daytona/ensure-ollama.mjs --pull qwen2.5:1.5b
+```
+
+The supervisor starts `ollama serve` on `0.0.0.0:11434` when the binary marker
+exists. Ollama failures retry with a bounded budget and do not tear down
+API/Chrome. `/ready` includes Ollama once `GET /api/tags` succeeds.
+
+`manage.py --cli-auth refresh` stores private preview fields `ollamaUrl`,
+`ollamaPreviewToken`, `openaiBaseUrl`, and `ollamaModel` in the connection file
+(never printed by the CLI). On the Mac:
+
+```sh
+node deploy/daytona/mac-ollama-env.mjs
+# export OPENAI_BASE_URL=<preview>/v1
+# export OPENAI_API_KEY=<preview-or-dummy>
+# export OPENAI_MODEL=qwen2.5:1.5b
+```
+
+Point OpenAI-compatible clients at that base URL. Do not use host Electron Ollama
+for this path. Same-sandbox upgrades use
+`node deploy/daytona/upgrade-filesystem.mjs <revision> <staged-dir>` inside the
+existing sandbox only — never `manage.py create` for a replacement.
+
 ## Account login and browser tasks
 
 Use Carl-Allen Settings > Accounts to start or resume an account-specific private
