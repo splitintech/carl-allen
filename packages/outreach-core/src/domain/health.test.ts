@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { decideApproval, listApprovals } from './approvals';
 import { commitActivation, createCampaign, prepareActivation } from './campaigns';
 import { makeDomainEnv, PLAYBOOK, type DomainTestEnv } from './domain.test-util';
-import { checkAccountHealth, nextHealth, recordAccountHealth } from './health';
+import { checkAccountHealth, isBrowserContentionDetail, nextHealth, observationFromHealthAnswer, recordAccountHealth } from './health';
 import { configureNotifications, registerProviderAccount } from './operations';
 
 const MINUTE = 60_000;
@@ -31,6 +31,28 @@ describe('nextHealth', () => {
     ['degraded', { status: 'ok', affirmative: true }, 'ok'],
   ] as const)('%s + %o -> %s', (current, observed, expected) => {
     expect(nextHealth(current, observed)).toBe(expected);
+  });
+});
+
+describe('browser contention health', () => {
+  it('detects busy pool details', () => {
+    expect(isBrowserContentionDetail('Browser is busy. Finish the active browser operation before opening private sign-in')).toBe(true);
+    expect(isBrowserContentionDetail('needs_reauth: logged out')).toBe(false);
+  });
+
+  it('clears false degraded while keeping revoked accounts blocked', () => {
+    const busy = 'Browser is busy. Finish the active browser operation before opening private sign-in';
+    expect(observationFromHealthAnswer({ health: 'degraded' }, { status: 'degraded', detail: busy })).toEqual({
+      status: 'ok',
+      affirmative: true,
+      detail: busy,
+    });
+    expect(observationFromHealthAnswer({ health: 'ok' }, { status: 'degraded', detail: busy })).toMatchObject({ status: 'ok', affirmative: true });
+    expect(observationFromHealthAnswer({ health: 'reauth_required' }, { status: 'degraded', detail: busy })).toEqual({
+      status: 'reauth_required',
+      affirmative: false,
+      detail: busy,
+    });
   });
 });
 

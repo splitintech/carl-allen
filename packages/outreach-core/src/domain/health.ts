@@ -10,6 +10,11 @@ import type { DomainEnv } from './env';
 const CHECK_TIMEOUT_MS = 30_000;
 const BAD: ReadonlySet<AccountHealth> = new Set(['unhealthy', 'reauth_required']);
 
+/** Human VNC / pool contention — not evidence the social login itself failed. */
+export function isBrowserContentionDetail(detail?: string | null): boolean {
+  return /busy|capacity|Browser is reserved|Human browser lease/i.test(detail ?? '');
+}
+
 export interface HealthObservation {
   readonly status: AccountHealth;
   readonly detail?: string;
@@ -84,6 +89,28 @@ export function recordAccountHealth(db: SqlDatabase, accountId: string, observed
   });
 }
 
+/** Map an adapter answer into a stored observation, softening browser-pool contention. */
+export function observationFromHealthAnswer(
+  account: Pick<AccountRow, 'health'>,
+  answer: { status: AccountHealth; detail?: string },
+  options: { failed?: boolean; socialOrBrowser?: boolean } = {},
+): HealthObservation {
+  const detail = answer.detail;
+  if (isBrowserContentionDetail(detail)) {
+    // Keep revoked/unhealthy accounts blocked; clear false "degraded" while VNC/login holds the browser.
+    if (BAD.has(account.health)) return { status: account.health, affirmative: false, ...(detail ? { detail } : {}) };
+    return { status: 'ok', affirmative: true, ...(detail ? { detail } : {}) };
+  }
+  if (options.failed) {
+    return {
+      status: options.socialOrBrowser ? 'reauth_required' : 'degraded',
+      affirmative: !!options.socialOrBrowser,
+      ...(detail ? { detail } : {}),
+    };
+  }
+  return { status: answer.status, affirmative: true, ...(detail ? { detail } : {}) };
+}
+
 /** Asks the adapter for the account's health (BUILD_PLAN.md §6.5) and records the answer. */
 export async function checkAccountHealth(env: DomainEnv, accountId: string): Promise<HealthResult> {
   const account = loadAccount(env.db, accountId);
@@ -95,9 +122,13 @@ export async function checkAccountHealth(env: DomainEnv, accountId: string): Pro
   let observed: HealthObservation;
   try {
     const answer = await adapter.account.health(providerContext(env.exec, account, ulid(), AbortSignal.timeout(CHECK_TIMEOUT_MS)));
-    observed = { status: answer.status, affirmative: true, ...(answer.detail ? { detail: answer.detail } : {}) };
+    observed = observationFromHealthAnswer(account, { status: answer.status, ...(answer.detail ? { detail: answer.detail } : {}) });
   } catch (error) {
-    observed = { status: adapter.social || adapter.browser ? 'reauth_required' : 'degraded', affirmative: !!(adapter.social || adapter.browser), detail: `health check failed: ${(error as Error).message}` };
+    observed = observationFromHealthAnswer(
+      account,
+      { status: 'degraded', detail: `health check failed: ${(error as Error).message}` },
+      { failed: true, socialOrBrowser: !!(adapter.social || adapter.browser) },
+    );
   }
   return recordAccountHealth(env.db, accountId, observed, env.now());
 }
