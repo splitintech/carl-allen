@@ -93,3 +93,16 @@ Keep the prior CLI, adapter versions and SQLite snapshot together. If a submissi
 - `npm test -- --maxWorkers=2` finished with 685 passed, 106 skipped and two failures under heavy host load. The 100,000-row import exceeded its 10-second budget, and the Papr worker-wrapper fixture timed out waiting for its child to start. The broad Chromium run was stopped after five document UI timeouts. The focused browser publishing run passed 12 tests across two files.
 - Reproduce the original import check with `npm test -- packages/outreach-import/src/importer.test.ts --maxWorkers=1 -t 'previews 100k'`.
 - The public product page returned HTTP 200 and reported `react-request-ssr`. This is a hosted product page verification. The GitHub release listing had no Carl Allen release. [Carl Allen product page](https://www.splitin.net/engineering/open-internal-tools/carl-allen)
+
+### GitHub Actions evidence
+
+For the `55171da28b3f9b3f88d98f66b807143982480f19` source revision, GitHub Actions ran on Ubuntu for PR #23 and its matching branch push. All four Node jobs passed the full test suite and the packed consumer journey. The import durations below are the 100,000-row test timings reported by Vitest. [PR #23](https://github.com/splitintech/carl-allen/pull/23)
+
+| Event | Node | Tests | 100,000-row test |
+| --- | --- | --- | --- |
+| PR #23 | 22 | 687 passed, 106 skipped | 2.786 s · [Job](https://github.com/splitintech/carl-allen/actions/runs/52829406831/job/163534979465) |
+| PR #23 | 24 | 687 passed, 106 skipped | 3.373 s · [Job](https://github.com/splitintech/carl-allen/actions/runs/52829406831/job/163534979504) |
+| Branch push | 22 | 687 passed, 106 skipped | 2.825 s · [Job](https://github.com/splitintech/carl-allen/actions/runs/52829394438/job/163534936618) |
+| Branch push | 24 | 687 passed, 106 skipped | 2.032 s · [Job](https://github.com/splitintech/carl-allen/actions/runs/52829394438/job/163534936140) |
+
+The pull request’s gateway and dependency review passed. Its browser suite passed all 147 tests across 28 files. [Gateway](https://github.com/splitintech/carl-allen/actions/runs/52829406662/job/163534978087) · [Dependency review](https://github.com/splitintech/carl-allen/actions/runs/52829406871/job/163534979475) · [Browser fixtures](https://github.com/splitintech/carl-allen/actions/runs/52829406599/job/163534977914)
