@@ -1,7 +1,7 @@
 // Verify the actual npm artifacts in a new consumer, without workspace links.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, readdirSync, existsSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, writeFileSync, realpathSync, rmSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ const outreach = manifest.name === 'outreach-engine';
 const directories = outreach
   ? readdirSync(join(root, 'packages')).map(name => join(root, 'packages', name)).filter(path => !JSON.parse(readFileSync(join(path, 'package.json'), 'utf8')).private)
   : [root];
-const temp = mkdtempSync(join(tmpdir(), 'standalone-packed-'));
+const temp = mkdtempSync(join(realpathSync(tmpdir()), 'standalone-packed-'));
 try {
   const packages = directories.map(path => JSON.parse(readFileSync(join(path, 'package.json'), 'utf8')));
   const tarballs = directories.map(path => {
@@ -34,18 +34,11 @@ try {
   }
   if (manifest.name === '@splitin/jpmc-zelle-quick-pay') assert(readFileSync(join(temp, 'node_modules/@splitin/jpmc-zelle-quick-pay/dist/styles.css'), 'utf8').length > 0);
   if (outreach) {
-    const db = join(temp, 'synthetic.db');
-    execFileSync(process.execPath, [join(temp, 'node_modules/@splitin/outreach-cli/dist/bin.js'), 'init', '--db', db], { cwd: temp, stdio: 'pipe' });
-    writeFileSync(join(temp, 'mcp.mjs'), `import assert from 'node:assert/strict';
-import {Client} from '@modelcontextprotocol/sdk/client/index.js';
-import {StdioClientTransport} from '@modelcontextprotocol/sdk/client/stdio.js';
-const transport=new StdioClientTransport({command:process.execPath,args:[${JSON.stringify(join(temp,'node_modules/@splitin/outreach-mcp/dist/bin.js'))},'--db',${JSON.stringify(db)}],stderr:'pipe'});
-const client=new Client({name:'packed-consumer',version:'1'});
-try { await client.connect(transport); assert.equal((await client.listTools()).tools.length,10); const result=await client.callTool({name:'outreach_status',arguments:{}}); assert(!result.isError); } finally { await client.close(); await transport.close(); }
-`);
-    execFileSync(process.execPath, ['mcp.mjs'], { cwd: temp, stdio: 'inherit' });
+    const journey = 'packed-outreach-journey.mjs';
+    copyFileSync(join(root, 'scripts', journey), join(temp, journey));
+    execFileSync(process.execPath, [journey], { cwd: temp, stdio: 'inherit' });
   }
-  console.log(`Installed ${packages.length} tarballs; ${specifiers.length} entry points passed ESM/CommonJS checks${outreach ? '; installed CLI initialization and MCP handshake passed' : ''}.`);
+  console.log(`Installed ${packages.length} tarballs; ${specifiers.length} entry points passed ESM/CommonJS checks${outreach ? '; installed CLI, stdio approval, worker recovery and restore passed' : ''}.`);
 } finally {
   rmSync(temp, { recursive: true, force: true });
 }

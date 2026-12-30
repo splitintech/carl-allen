@@ -71,11 +71,22 @@ automatically overwritten or deleted. Use a private local filesystem, not NFS or
 cloud-sync folders; protect/encrypt backups as sensitive data. Monitor disk space
 and arrange a separately approved backup lifecycle. See [maintenance](maintenance.md).
 
-Before restore: stop every worker and control surface; preserve the current DB
-and WAL for investigation; restore into a new private path, run migrations and
-`audit verify`, inspect unresolved attempts, and keep the gate closed. A historical
-snapshot can omit successful sends made after it was taken. Reconcile those with
-provider records before any resumption. Test restore on synthetic data first.
+Before restore, stop every worker and control surface. Preserve the current database and its WAL.
+Run as a workspace admin present in the snapshot, using canonical paths and an owner-only destination
+directory. The target file and its SQLite sidecars must be absent.
+
+```sh
+outreach restore --snapshot /absolute/private/backups/source-…/snapshot.sqlite \
+  --db /absolute/private/restored/outreach.sqlite --workspace default --json
+outreach audit verify --db /absolute/private/restored/outreach.sqlite
+```
+
+Restore verifies the snapshot’s SQLite integrity, foreign keys and audit chain, applies pending
+migrations, and engages the global kill switch before publishing the restored file. Use the reported
+action counts to inspect leases, pending work and ambiguous attempts. A historical snapshot can omit
+successful sends made after it was taken. Reconcile provider records using the original action identity
+and verify current opt-outs before an admin explicitly releases the global kill switch. Test the same
+procedure on a synthetic workspace before restoring operational data.
 
 A restored old snapshot can also forget later opt-outs or retention. Keep all send
 gates closed until the latest suppression state and provider outcomes are reconciled.

@@ -1,7 +1,8 @@
 import { resolve } from 'node:path';
-import { commitRetention, prepareRetention, requireRole } from '@splitin/outreach-core';
-import { runDueBackup } from '@splitin/outreach-store-sqlite';
-import type { Runtime } from '../runtime';
+import { ulid } from '@splitin/outreach-contracts';
+import { authenticate, commitRetention, prepareRetention, requireRole, setKillSwitch } from '@splitin/outreach-core';
+import { restoreSqliteBackup, runDueBackup } from '@splitin/outreach-store-sqlite';
+import { principalRef, type Runtime } from '../runtime';
 import { arg, flag, required, type Command, type Flags } from './types';
 
 function hours(value: string): number {
@@ -27,6 +28,28 @@ export const maintenanceCommands: Command[] = [
       if (!config) throw new Error('Explicit backup directory and cadence required');
       if (flags['dry-run']) { out.result({ dryRun: true, configuration: config, note: 'No backup or destination files created; the existing database is opened normally.' }); return; }
       out.result(await runDueBackup(rt.db, config));
+    },
+  },
+  {
+    name: 'restore', usage: 'outreach restore --snapshot <snapshot-file> --db <new-file> [--workspace <id>]',
+    summary: 'Validate and restore a snapshot to a new private SQLite file with dispatch paused globally.',
+    flags: { snapshot: 'string' },
+    async run({ flags, options, env, out }) {
+      const snapshot = resolve(required(flags, 'snapshot'));
+      const target = resolve(required(flags, 'db'));
+      const actions = restoreSqliteBackup(snapshot, target, (db) => {
+        const now = Date.now();
+        const ctx = authenticate(db, options.workspace, principalRef(env), 'cli', ulid(now));
+        requireRole(ctx, 'admin');
+        setKillSwitch(
+          db,
+          { workspaceId: ctx.workspaceId, scope: 'global', targetId: '*', engaged: true, reason: 'Restore pending suppression and provider reconciliation' },
+          { kind: 'principal', id: ctx.principalId, source: ctx.source, traceId: ctx.traceId },
+          now,
+        );
+        return db.prepare('SELECT state, count(*) AS count FROM scheduled_actions GROUP BY state ORDER BY state').all();
+      });
+      out.result({ status: 'restored', path: target, dispatchPaused: true, actions });
     },
   },
   {

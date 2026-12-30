@@ -39,9 +39,20 @@ it.skipIf(process.env.OUTREACH_BROWSER_FIXTURES !== '1')('opens the original doc
     expect(policy).toContain(`'${HTML_DOCUMENT_PREVIEW_SCRIPT_HASH}'`); expect(policy).toContain("frame-src 'self'");
     const frame = page.frameLocator('iframe.document-preview-frame');
     await frame.getByRole('heading', { name: 'Original source under host policy' }).waitFor();
-    await page.evaluate("globalThis.documentSelections=[];addEventListener('message',e=>{if(e.data?.type==='carl-allen-document-action')globalThis.documentSelections.push(e.data);});");
-    await frame.locator('a').click();
-    await expect.poll(async () => (await page.evaluate('globalThis.documentSelections') as unknown[]).length).toBe(1);
+    // The preview can paint before the trusted bridge acknowledges readiness.
+    await page.getByText('Original file open inside Carl-Allen. Uploaded scripts and external resources remain inactive.', { exact: true }).waitFor();
+    await page.evaluate(`globalThis.documentSelections=[];addEventListener('message',event=>{
+      if(event.data?.type==='carl-allen-document-action')globalThis.documentSelections.push({
+        data:event.data, origin:event.origin, sameFrame:event.source===document.querySelector('iframe.document-preview-frame').contentWindow
+      });
+    });`);
+    await frame.getByRole('button', { name: 'Reference', exact: true }).click();
+    await expect.poll(() => page.evaluate('globalThis.documentSelections')).toEqual([{
+      data: { type: preview.policy.messageType, sourceHash: preview.sourceHash, actionId: preview.boundActionIds[0] },
+      origin: 'null',
+      sameFrame: true,
+    }]);
+    await page.locator('.document-trigger-detail').getByRole('heading', { name: 'Reference', exact: true }).waitFor();
     expect(await page.evaluate('globalThis.originalScriptRan')).toBeUndefined();
     expect(await page.getByRole('checkbox', { name: 'Include trigger Reference', exact: true }).isChecked()).toBe(false);
     expect(errors).toEqual([]); expect(outbound).toEqual([]);

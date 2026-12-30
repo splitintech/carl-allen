@@ -94,12 +94,21 @@ it.skipIf(!enabled)('requires the trusted iframe readiness acknowledgement and o
   const browser = await chromium.launch({ executablePath, headless: true });
   try {
     const page = await browser.newPage(); await page.clock.install(); const f = await fixture(page, { blockFirstBridge: true, savedPausedJob: true }); await upload(page);
-    const frame = page.frameLocator('iframe[title="Original document: My campaign file"]'); await frame.getByRole('heading', { name: 'Research notebook', exact: true }).waitFor();
+    const frame = page.frameLocator('iframe[title="Original document: My campaign file"]');
+    await frame.locator('h1').waitFor({ state: 'attached' });
+    expect(await page.locator('iframe').isHidden()).toBe(true);
+    await page.getByText('Opening your original file. Waiting for its controls to initialize…', { exact: true }).waitFor();
     await page.getByLabel('Include trigger Email contact').check(); await page.locator('iframe').dispatchEvent('load');
     await page.evaluate((sourceHash) => { const browser = globalThis as unknown as { postMessage(value: unknown, target: string): void }; browser.postMessage({ type: 'carl-allen-document-ready', sourceHash }, '*'); }, f.preview.sourceHash);
     await frame.locator('body').evaluate(() => { const browser = globalThis as unknown as { parent: { postMessage(value: unknown, target: string): void } }; browser.parent.postMessage({ type: 'carl-allen-document-ready', sourceHash: 'b'.repeat(64) }, '*'); });
     expect(await page.getByRole('button', { name: 'Schedule background job', exact: true }).isDisabled()).toBe(true); expect(await page.getByRole('button', { name: 'Save job draft', exact: true }).isDisabled()).toBe(true); expect(await page.getByRole('button', { name: 'Schedule this job', exact: true }).isDisabled()).toBe(true); expect(await page.getByRole('button', { name: 'Save job time', exact: true }).isDisabled()).toBe(true); expect(await page.getByRole('button', { name: 'Cancel job', exact: true }).isEnabled()).toBe(true);
-    await page.clock.fastForward(12001); await page.getByText('The file preview did not initialize its trusted controls. Choose Reload file to retry. Scheduling remains unavailable.', { exact: true }).waitFor();
+    expect(await page.locator('iframe').isHidden()).toBe(true);
+    await page.clock.fastForward(12001);
+    await page.getByText('The original file is open for reading only. Choose Reload file to retry its controls. Scheduling remains unavailable.', { exact: true }).waitFor();
+    await frame.getByRole('heading', { name: 'Research notebook', exact: true }).waitFor();
+    await frame.getByRole('button', { name: 'Project page', exact: true }).click();
+    expect(await page.getByRole('button', { name: 'Inspect trigger Project page', exact: true }).getAttribute('aria-pressed')).toBe('false');
+    expect(f.blocked).toEqual([]);
     expect(f.calls.some((call) => call.action === 'document-job-create')).toBe(false); await page.getByRole('button', { name: 'Reload file', exact: true }).click();
     await page.getByText('Original file open inside Carl-Allen. Uploaded scripts and external resources remain inactive.', { exact: true }).waitFor(); expect(await page.getByRole('button', { name: 'Save job draft', exact: true }).isEnabled()).toBe(true); expect(await page.getByRole('button', { name: 'Schedule this job', exact: true }).isEnabled()).toBe(true);
     await page.getByRole('button', { name: 'Close file', exact: true }).click(); await page.clock.fastForward(12001); expect(await page.locator('dialog').count()).toBe(0); expect(f.calls.some((call) => call.action === 'document-job-create')).toBe(false);
@@ -113,7 +122,9 @@ it.skipIf(!enabled)('rejects a delayed readiness acknowledgement from the previo
     await page.getByLabel('Include trigger Email contact').check(); expect(await page.getByRole('button', { name: 'Save job draft', exact: true }).isEnabled()).toBe(true);
     await page.evaluate("globalThis.previousDocumentWindow=document.querySelector('iframe').contentWindow");
     await page.getByRole('button', { name: 'Reload file', exact: true }).click();
-    const frame = page.frameLocator('iframe[title="Original document: My campaign file"]'); await frame.getByRole('heading', { name: 'Research notebook', exact: true }).waitFor();
+    const frame = page.frameLocator('iframe[title="Original document: My campaign file"]');
+    await frame.locator('h1').waitFor({ state: 'attached' });
+    expect(await page.locator('iframe').isHidden()).toBe(true);
     expect(await page.evaluate("globalThis.previousDocumentWindow===document.querySelector('iframe').contentWindow")).toBe(false);
     await page.evaluate(`dispatchEvent(new MessageEvent('message',{origin:'null',source:globalThis.previousDocumentWindow,data:{type:'carl-allen-document-ready',sourceHash:${JSON.stringify(f.preview.sourceHash)}}}))`);
     expect(await page.getByRole('button', { name: 'Save job draft', exact: true }).isDisabled()).toBe(true); expect(await page.getByRole('button', { name: 'Schedule background job', exact: true }).isDisabled()).toBe(true); expect(await page.getByRole('button', { name: 'Schedule this job', exact: true }).isDisabled()).toBe(true);
