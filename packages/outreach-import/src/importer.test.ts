@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { verifyAuditChain, type SqlDatabase } from '@splitin/outreach-contracts';
+import { digestCanonical, sha256Hex, verifyAuditChain, type SqlDatabase } from '@splitin/outreach-contracts';
 import { openSqliteDatabase } from '@splitin/outreach-store-sqlite';
 import { ImportRejectedError } from './detect';
 import { ImportStaleError, commitImport, previewImport, type ImportActor } from './importer';
@@ -52,6 +52,13 @@ describe('preview', () => {
       'unknown time zone "Mars/Base"',
     ]);
     expect(result.samples.merge[0]).toMatchObject({ ordinal: 1, note: 'same email as an earlier row' });
+    const rows = db.prepare('SELECT normalized FROM import_rows WHERE batch_id = ? ORDER BY ordinal')
+      .all<{ normalized: string }>(result.batchId)
+      .map(({ normalized }) => {
+        const { contact, resolved } = JSON.parse(normalized);
+        return [resolved.outcome, resolved.mergeInto ?? null, resolved.existingContactId ?? null, contact];
+      });
+    expect(result.previewHash).toBe(digestCanonical({ sourceSha: sha256Hex(enc(CSV)), profileId, rows }));
     expect(db.prepare('SELECT COUNT(*) AS n FROM contacts').get<{ n: number }>()?.n).toBe(0);
   });
 

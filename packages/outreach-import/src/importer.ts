@@ -1,4 +1,5 @@
-import { appendAudit, digestCanonical, sha256Hex, ulid, type SqlDatabase } from '@splitin/outreach-contracts';
+import { createHash } from 'node:crypto';
+import { appendAudit, canonicalize, sha256Hex, ulid, type SqlDatabase } from '@splitin/outreach-contracts';
 import { DEFAULT_LIMITS, ImportRejectedError, decodeText, detectFormat, type ImportFormat, type ImportLimits, type RawRow } from './detect';
 import { parseHtmlCards, parseHtmlTable } from './html';
 import { normalizeRow, type NormalizedContact } from './normalize';
@@ -52,8 +53,18 @@ function audit(db: SqlDatabase, actor: ImportActor, now: number, batchId: string
   appendAudit(db, { workspaceId: actor.workspaceId, at: now, actorKind: 'principal', actorId: actor.principalId, source: actor.source, traceId: actor.traceId, resourceKind: 'import_batch', resourceId: batchId, action, detail });
 }
 
-function hashPreview(sourceSha: string, profileId: string, rows: readonly { contact: NormalizedContact; resolved: ResolvedRow }[]): string {
-  return digestCanonical({ sourceSha, profileId, rows: rows.map((row) => [row.resolved.outcome, row.resolved.mergeInto ?? null, row.resolved.existingContactId ?? null, row.contact]) });
+function hashPreview(sourceSha: string, profileId: string, rows: readonly { contact: NormalizedContact }[], resolved: readonly ResolvedRow[]): string {
+  // Preserve the canonical digest while keeping only a small chunk of serialized rows in memory.
+  const hash = createHash('sha256').update(`{"profileId":${JSON.stringify(profileId)},"rows":[`);
+  const chunkSize = 512;
+  for (let offset = 0; offset < rows.length; offset += chunkSize) {
+    const chunk = rows.slice(offset, offset + chunkSize).map(({ contact }, i) => {
+      const decision = resolved[offset + i]!;
+      return canonicalize([decision.outcome, decision.mergeInto ?? null, decision.existingContactId ?? null, contact]);
+    });
+    hash.update((offset ? ',' : '') + chunk.join(','));
+  }
+  return hash.update(`],"sourceSha":${JSON.stringify(sourceSha)}}`).digest('hex');
 }
 
 /** Parses inertly, normalizes, resolves duplicates and stages everything. Creates no contacts. */
@@ -69,23 +80,26 @@ export async function previewImport(db: SqlDatabase, actor: ImportActor, input: 
 
   return db.transaction(() => {
     const resolved = resolveRows(db, actor.workspaceId, normalized);
-    const joined = normalized.map((row, i) => ({ ...row, resolved: resolved[i] as ResolvedRow }));
     const counts: Record<RowOutcome, number> = { create: 0, update: 0, merge: 0, reject: 0, ambiguous: 0 };
     const samples: Record<RowOutcome, PreviewSample[]> = { create: [], update: [], merge: [], reject: [], ambiguous: [] };
-    for (const row of joined) {
-      counts[row.resolved.outcome] += 1;
-      const bucket = samples[row.resolved.outcome];
-      if (bucket.length < 20) bucket.push({ ordinal: row.ordinal, locator: row.row.locator, contact: row.contact, ...(row.resolved.note ? { note: row.resolved.note } : {}) });
+    for (const row of normalized) {
+      const { outcome, note } = resolved[row.ordinal]!;
+      counts[outcome] += 1;
+      const bucket = samples[outcome];
+      if (bucket.length < 20) bucket.push({ ordinal: row.ordinal, locator: row.row.locator, contact: row.contact, ...(note ? { note } : {}) });
     }
-    const previewHash = hashPreview(sourceSha, stored.id, joined);
+    const previewHash = hashPreview(sourceSha, stored.id, normalized, resolved);
     const batchId = ulid(input.now);
     db.prepare(
       `INSERT INTO import_batches (id, workspace_id, source_name, source_sha256, format, mapping_profile_id, status, preview_hash, counts, warnings, created_by, created_at)
        VALUES (?,?,?,?,?,?,'previewed',?,?,?,?,?)`,
     ).run(batchId, actor.workspaceId, input.fileName.slice(0, 200), sourceSha, format, stored.id, previewHash, JSON.stringify(counts), JSON.stringify(warnings), actor.principalId, input.now);
     const insert = db.prepare('INSERT INTO import_rows (id, batch_id, ordinal, locator, raw, normalized, outcome, errors, contact_id) VALUES (?,?,?,?,?,?,?,?,?)');
-    for (const row of joined) {
-      insert.run(ulid(input.now), batchId, row.ordinal, row.row.locator, JSON.stringify(row.row.values), JSON.stringify({ contact: row.contact, resolved: row.resolved }), row.resolved.outcome, JSON.stringify(row.errors), row.resolved.existingContactId ?? null);
+    for (const row of normalized) {
+      const decision = resolved[row.ordinal]!;
+      insert.run(ulid(input.now), batchId, row.ordinal, row.row.locator, JSON.stringify(row.row.values),
+        JSON.stringify({ contact: row.contact, resolved: decision }), decision.outcome,
+        JSON.stringify(row.errors), decision.existingContactId ?? null);
     }
     audit(db, actor, input.now, batchId, 'previewed', { counts, format, sourceSha });
     return { batchId, previewHash, format, counts, warnings, samples };

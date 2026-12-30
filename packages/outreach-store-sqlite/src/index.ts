@@ -3,4 +3,4 @@ export { migrate, MIGRATIONS, MigrationDriftError, type Migration } from './migr
 export { openSqliteDatabase, fromBetterSqlite3, type OpenOptions } from './open';
 export { SCHEMA_0001 } from './schema';
 export { SCHEMA_0002 } from './schema-0002';
-export { runDueBackup, BackupError, type BackupConfiguration, type BackupOutcome } from './backup';
+export { runDueBackup, restoreSqliteBackup, BackupError, type BackupConfiguration, type BackupOutcome } from './backup';

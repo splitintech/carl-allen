@@ -1,12 +1,14 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
+import { verifyAuditChain } from '@splitin/outreach-contracts';
+import { openSqliteDatabase } from '@splitin/outreach-store-sqlite';
 import { main } from './main';
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 async function fixture() {
-  const dir = mkdtempSync(join(tmpdir(), 'outreach-maintenance-')); dirs.push(dir);
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'outreach-maintenance-')); dirs.push(dir);
   const env = { OUTREACH_PRINCIPAL: 'cli:tester', OUTREACH_DB: join(dir, 'outreach.db'), OUTREACH_WORKSPACE: 'demo' };
   const run = async (...args: string[]) => {
     let stdout = ''; let stderr = '';
@@ -39,4 +41,34 @@ it('worker backups are opt-in and retention requires exact reviewed hash and exc
   expect((await run(...args)).code).not.toBe(0);
   expect((await run(...args, '--acknowledge-exclusions')).json()).toEqual({ contacts: 0 });
   expect((await run(...args, '--acknowledge-exclusions')).code).not.toBe(0);
+});
+
+it('restores a verified snapshot to a fresh paused database and leaves conflicting paths intact', async () => {
+  const { dir, run } = await fixture();
+  const backup = await run('backup', '--backup-dir', join(dir, 'backups'), '--backup-every-hours', '24', '--json');
+  const snapshot = String(backup.json().path);
+  const target = join(dir, 'restored.sqlite');
+  const restore = (source: string) => run('restore', '--snapshot', source, '--db', target, '--json');
+
+  const alias = join(dir, 'alias.sqlite');
+  symlinkSync(snapshot, alias);
+  expect((await restore(alias)).stderr).toMatch(/symlink/);
+  const invalid = join(dir, 'invalid.sqlite');
+  writeFileSync(invalid, 'invalid SQLite file', { mode: 0o600 });
+  expect((await restore(invalid)).stderr).toMatch(/SQLite header/);
+  expect(existsSync(target)).toBe(false);
+  writeFileSync(target + '-wal', 'existing sidecar', { mode: 0o600 });
+  expect((await restore(snapshot)).stderr).toMatch(/already exists/);
+  expect(existsSync(target)).toBe(false);
+  rmSync(target + '-wal');
+
+  expect((await restore(snapshot)).json()).toEqual({ status: 'restored', path: target, dispatchPaused: true, actions: [] });
+  expect((await restore(snapshot)).stderr).toMatch(/already exists/);
+  const db = openSqliteDatabase(target);
+  try {
+    expect(db.prepare("SELECT scope, engaged FROM kill_switches WHERE scope = 'global'").get()).toEqual({ scope: 'global', engaged: 1 });
+    expect(verifyAuditChain(db).ok).toBe(true);
+  } finally {
+    db.close();
+  }
 });

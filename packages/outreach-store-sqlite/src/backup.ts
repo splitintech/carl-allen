@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  closeSync, constants, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync,
+  closeSync, constants, copyFileSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync,
 } from 'node:fs';
 import { dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { SqlDatabase } from '@splitin/outreach-contracts';
+import { verifyAuditChain, type SqlDatabase } from '@splitin/outreach-contracts';
+import { wrapNativeDatabase, type NativeDatabase } from './driver';
+import { migrate } from './migrate';
 
 export interface BackupConfiguration {
   /** Explicit local destination. Symlink components and publicly writable destinations are rejected. */
@@ -277,5 +279,62 @@ export function runDueBackup(
     );
   } finally {
     try { if (claimed) state.exec('ROLLBACK'); } finally { state.close(); }
+  }
+}
+
+
+function requireAbsentFiles(path: string, includeMain: boolean): void {
+  const paths = [`${path}-wal`, `${path}-shm`, `${path}-journal`];
+  if (includeMain) paths.push(path);
+  for (const file of paths) {
+    try {
+      lstatSync(file);
+      throw new BackupError(`Restore path already exists: ${file}`);
+    } catch (error) {
+      if (errorCode(error) !== 'ENOENT') throw error;
+    }
+  }
+}
+
+/** Stage, migrate and validate a closed snapshot before publishing a fresh database path. */
+export function restoreSqliteBackup<T>(snapshot: string, destination: string, prepareRestoredDatabase: (db: SqlDatabase) => T): T {
+  if (!isAbsolute(snapshot) || realpathSync(snapshot) !== resolve(snapshot)) {
+    throw new BackupError('Restore snapshot must be an absolute path without symlink components');
+  }
+  assertOwnedPrivate(dirname(snapshot), true);
+  assertOwnedPrivate(snapshot, false);
+  requireAbsentFiles(snapshot, false);
+  if (!isAbsolute(destination)) throw new BackupError('Restore destination must be an absolute path');
+  const target = resolve(destination);
+  const directory = destinationDirectory(dirname(target));
+  assertOwnedPrivate(directory, true);
+  requireAbsentFiles(target, true);
+  const stagingDirectory = mkdtempSync(join(directory, '.outreach-restore-'));
+  try {
+    const staged = join(stagingDirectory, 'restore.sqlite');
+    copyFileSync(snapshot, staged, constants.COPYFILE_EXCL);
+    verifySnapshot(staged);
+    const db = wrapNativeDatabase(new DatabaseSync(staged) as unknown as NativeDatabase);
+    let result: T;
+    try {
+      db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA trusted_schema = OFF');
+      if (!db.prepare('SELECT id FROM schema_migrations WHERE id = ?').get('0001_init')) {
+        throw new BackupError('Restore snapshot is missing the outreach schema');
+      }
+      migrate(db);
+      if (!verifyAuditChain(db).ok) throw new BackupError('Restore snapshot failed audit chain verification');
+      result = db.transaction(() => prepareRestoredDatabase(db));
+    } finally {
+      db.close();
+    }
+    verifySnapshot(staged);
+    syncPath(staged);
+    requireAbsentFiles(target, true);
+    // Link within the destination volume so exposure is atomic and never overwrites a competing file.
+    linkSync(staged, target);
+    syncPath(directory);
+    return result;
+  } finally {
+    rmSync(stagingDirectory, { recursive: true, force: true });
   }
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, readFileSync, readdirSync, rmSync,
   renameSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,7 +18,7 @@ const directories: string[] = [];
 const DAY = 86_400_000;
 
 function fixture(name = 'source.sqlite'): { db: SqlDatabase; config: BackupConfiguration; directory: string } {
-  const directory = mkdtempSync(join(tmpdir(), 'outreach-backup-'));
+  const directory = mkdtempSync(join(realpathSync(tmpdir()), 'outreach-backup-'));
   directories.push(directory);
   const sourceDatabasePath = join(directory, name);
   const db = openSqliteDatabase(sourceDatabasePath, { migrate: false });
