@@ -43,6 +43,10 @@ GitHub listed no published release for this repository at the time of review. Th
 
 The [public engineering page](https://www.splitin.net/engineering/open-internal-tools/carl-allen) returned HTTP 200 with Vercel’s `react-request-ssr` response header and a heading in the original HTML. This checks the product page. The workflow results above describe the executable itself.
 
+## Implemented on an open development branch
+
+[Draft PR #17](https://github.com/splitintech/carl-allen/pull/17) at [e7b7e143a1](https://github.com/splitintech/carl-allen/commit/e7b7e143a1a9c6acc0bac7c7c524c7395aab1f0d) changes the outreach MIME and provider OAuth modules and their integration tests to use shared Spiderman helpers. GitHub reported successful checks on the draft. Its integration is additional branch work and does not establish real mailbox delivery on the audited default revision.
+
 ## Acceptance still open
 
 Validate one authorised end-to-end campaign per advertised live channel, including media, review, receipts and restore behavior. Keep unresolved provider or performance conditions visible.
